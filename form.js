@@ -1,63 +1,71 @@
 (() => {
   'use strict';
+
   const form = document.querySelector('#application-form');
-  if (!form) return;
-  const submit = form.querySelector('#application-submit');
+  const submit = document.querySelector('#application-submit');
   const status = document.querySelector('#form-status');
   const success = document.querySelector('#form-success');
-  const originalLabel = submit ? submit.textContent : '';
+  if (!form || !submit || !status || !success) return;
+
+  const preview = form.hasAttribute('data-preview') || location.protocol === 'file:';
+  const defaultLabel = submit.textContent;
   let pending = false;
 
-  const placeholder = 'FORMSPREE_ENDPOINT';
-
-  const setStatus = message => {
-    if (!status) return;
+  const showStatus = message => {
     status.textContent = message;
-    status.focus({ preventScroll: true });
+    status.focus();
   };
+
   const setPending = value => {
     pending = value;
-    if (submit) {
-      submit.disabled = value;
-      submit.textContent = value ? '送信中…' : originalLabel;
-    }
+    submit.disabled = value;
+    form.setAttribute('aria-busy', String(value));
+    submit.textContent = value ? '送信中…' : defaultLabel;
   };
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (pending) return;
-    if (!form.checkValidity()) {
-      form.reportValidity();
+    if (pending || form.hidden || !form.reportValidity()) return;
+    if (preview) {
+      showStatus('入力内容を確認できました。このプレビューからは送信されません。');
       return;
     }
-    const endpoint = form.action;
-    if (!endpoint || endpoint.endsWith(placeholder) || endpoint.endsWith(`/${placeholder}`)) {
-      setStatus('受付先がまだ設定されていません。入力内容は保持しています。公式LINEまたは電話でご相談ください。');
-      return;
-    }
-    if (status) status.textContent = '';
+
+    const measurement = window.primary45Measurement;
+    const test = measurement?.isInternalTest() === true;
+    const fields = new FormData(form);
+    fields.set('measurement_test', String(test));
+    status.textContent = '';
     setPending(true);
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort('timeout'), 25000);
+    const timeout = window.setTimeout(() => controller.abort(), 25000);
+
     try {
-      const response = await fetch(endpoint, {
+      const response = await fetch(form.action, {
         method: 'POST',
-        body: new FormData(form),
+        body: fields,
         headers: { Accept: 'application/json' },
         signal: controller.signal
       });
-      let data = null;
-      try { data = await response.json(); } catch { data = null; }
-      if (!response.ok || !data || data.ok !== true) throw new Error('formspree-rejected');
-      if (submit) submit.disabled = true;
-      form.hidden = true;
-      if (success) {
-        success.hidden = false;
-        success.focus({ preventScroll: true });
+
+      if (!response.ok || (await response.json())?.ok !== true) {
+        throw new Error('Formspree rejected the request');
       }
     } catch {
       setPending(false);
-      setStatus('送信できませんでした。入力内容は保持しています。時間をおいて再度お試しいただくか、公式LINEまたは電話でご相談ください。');
-    } finally { window.clearTimeout(timeout); }
+      showStatus('送信結果を確認できませんでした。入力内容は保持しています。教室からの連絡を確認するか、公式LINEまたはお電話でご相談ください。時間をおいて再度お試しいただけます。');
+      return;
+    } finally {
+      window.clearTimeout(timeout);
+    }
+
+    form.removeAttribute('aria-busy');
+    form.hidden = true;
+    success.hidden = false;
+    success.focus();
+    measurement?.trackAcceptance(test);
   });
+
+  if (preview) document.querySelector('#preview-note').hidden = false;
+  submit.disabled = false;
 })();

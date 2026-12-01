@@ -95,72 +95,63 @@
     setPaused(body.classList.contains('motion-paused'));
   }
 
-  // Supplement the original tab handler with keyboard and accessible state.
   const tabs = [...document.querySelectorAll('.tab-link[data-tab]')];
-  const syncTabs = wrap => {
-    if (!wrap) return;
-    wrap.querySelectorAll('.tab-link[data-tab]').forEach(tab => {
-      const active = tab.classList.contains('active');
+  const activateTab = selected => {
+    tabs.forEach(tab => {
+      const active = tab === selected;
+      const panel = document.getElementById(tab.dataset.tab);
+      tab.classList.toggle('active', active);
       tab.setAttribute('role', 'tab');
-      tab.setAttribute('aria-controls', tab.dataset.tab);
+      tab.setAttribute('aria-controls', panel.id);
       tab.setAttribute('aria-selected', String(active));
       tab.tabIndex = active ? 0 : -1;
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', tab.id);
+      panel.tabIndex = active ? 0 : -1;
+      panel.hidden = !active;
+      if (active && selected !== tabs[0]) revealContainer(panel);
     });
   };
-  tabs.forEach(tab => {
-    syncTabs(tab.closest('.course-summary-section'));
-    tab.addEventListener('click', () => syncTabs(tab.closest('.course-summary-section')), { passive: true });
-    tab.addEventListener('keydown', event => {
-      if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-      const group = [...tab.closest('.course-summary-section').querySelectorAll('.tab-link[data-tab]')];
-      const current = group.indexOf(tab);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? group.length - 1 : (current + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + group.length) % group.length;
-      event.preventDefault();
-      group[next].focus();
-      group[next].click();
+  if (tabs.length > 0) {
+    activateTab(tabs[0]);
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => {
+        activateTab(tab);
+        revealContainer(document.getElementById(tab.dataset.tab));
+      });
+      tab.addEventListener('keydown', event => {
+        let next;
+        switch (event.key) {
+          case 'ArrowRight': next = (index + 1) % tabs.length; break;
+          case 'ArrowLeft': next = (index - 1 + tabs.length) % tabs.length; break;
+          case 'Home': next = 0; break;
+          case 'End': next = tabs.length - 1; break;
+          default: return;
+        }
+        event.preventDefault();
+        activateTab(tabs[next]);
+        revealContainer(document.getElementById(tabs[next].dataset.tab));
+        tabs[next].focus();
+      });
     });
-  });
-
-  // Keep the original FAQ behavior, while exposing its state to assistive tech.
-  const faqItems = [...document.querySelectorAll('.faq-item')];
-  const syncFaq = item => {
-    const question = item.querySelector('.faq-question');
-    const answer = item.querySelector('.faq-answer');
-    if (!question || !answer) return;
-    if (!question.id) question.id = `faq-question-${faqItems.indexOf(item) + 1}`;
-    if (!answer.id) answer.id = `faq-answer-${faqItems.indexOf(item) + 1}`;
-    question.setAttribute('aria-controls', answer.id);
-    question.setAttribute('aria-expanded', String(question.classList.contains('active') || answer.classList.contains('open')));
-  };
-  faqItems.forEach(syncFaq);
-  if (faqItems.length && 'MutationObserver' in window) {
-    const faqObserver = new MutationObserver(records => records.forEach(record => syncFaq(record.target.closest('.faq-item'))));
-    faqItems.forEach(item => faqObserver.observe(item, { subtree: true, attributes: true, attributeFilter: ['class', 'style'] }));
   }
 
-  // The original inline script controls visibility; mirror it to inert for the new sticky booking CTA.
-  const sticky = document.getElementById('stickyCta');
-  const stickyMobile = window.matchMedia('(max-width: 768px)');
-  const application = document.getElementById('application');
-  let formInView = false;
-  const syncSticky = () => {
-    if (!sticky) return;
-    const hidden = sticky.getAttribute('aria-hidden') === 'true' || !stickyMobile.matches || formInView;
-    sticky.inert = hidden;
-    sticky.classList.toggle('form-in-view', formInView);
-  };
-  if (sticky) {
-    syncSticky();
-    window.addEventListener('resize', syncSticky, { passive: true });
-    if ('MutationObserver' in window) new MutationObserver(syncSticky).observe(sticky, { attributes: true, attributeFilter: ['aria-hidden', 'style', 'class'] });
-  }
-  if (sticky && application && 'IntersectionObserver' in window) {
-    const formObserver = new IntersectionObserver(entries => {
-      const entry = entries[0];
-      formInView = Boolean(entry?.isIntersecting);
-      syncSticky();
-    }, { rootMargin: '0px', threshold: 0.01 });
-    formObserver.observe(application);
+  const sticky = document.querySelector('#stickyCta');
+  const application = document.querySelector('#application');
+  if (sticky && application) {
+    const mobile = window.matchMedia('(max-width: 760px)');
+    const updateSticky = () => {
+      const form = application.getBoundingClientRect();
+      const formIsVisible = form.top < window.innerHeight && form.bottom > 0;
+      const show = mobile.matches && window.scrollY > 180 && !formIsVisible;
+      sticky.dataset.visible = String(show);
+      sticky.inert = !show;
+      sticky.setAttribute('aria-hidden', String(!show));
+    };
+    window.addEventListener('scroll', updateSticky, { passive: true });
+    window.addEventListener('resize', updateSticky);
+    window.addEventListener('load', updateSticky, { once: true });
+    updateSticky();
   }
 
   const notes = { C4: 'ド♪', D4: 'レ♪', E4: 'ミ♪', F4: 'ファ♪', G4: 'ソ♪', A4: 'ラ♪', B4: 'シ♪' };
